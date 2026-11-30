@@ -168,6 +168,26 @@ function SectionTitle({ children, note }) {
   );
 }
 
+// ช่องว่างบนคอร์ท (ยังไม่มีทีมมาเล่น) — ไม่ใช่ทีมจริง ห้ามนับชนะ ห้ามเข้าคิว ห้ามไปพัก
+const EMPTY_SLOT_NAME = "รอทีม...";
+const emptySlot = () => ({ name: EMPTY_SLOT_NAME, wins: 0, empty: true });
+const isEmptySlot = (team) => !team || team.empty === true || team.name === EMPTY_SLOT_NAME;
+
+// เติมช่องว่างบนคอร์ท: ทีมพักได้ลงก่อน แล้วค่อยหัวคิว และล้างช่องว่างที่หลุดไปอยู่ในคิว/ทีมพัก (ข้อมูลเก่า)
+function fillCourt({ teamA, teamB, rest, queue }) {
+  let waiting = (queue || []).filter(team => !isEmptySlot(team));
+  let resting = isEmptySlot(rest) ? null : rest;
+  const joined = [];
+  const takeNext = () => {
+    if (resting) { const team = { ...resting, wins: 0 }; resting = null; joined.push(team.name); return team; }
+    if (waiting.length) { const team = { ...waiting[0], wins: 0 }; waiting = waiting.slice(1); joined.push(team.name); return team; }
+    return emptySlot();
+  };
+  const courtA = isEmptySlot(teamA) ? takeNext() : teamA;
+  const courtB = isEmptySlot(teamB) ? takeNext() : teamB;
+  return { teamA: courtA, teamB: courtB, rest: resting, queue: waiting, joined };
+}
+
 function SetupScreen({ onStart, theme, onToggleTheme }) {
   const [teamA, setTeamA] = useState("");
   const [teamB, setTeamB] = useState("");
@@ -280,7 +300,8 @@ function SetupScreen({ onStart, theme, onToggleTheme }) {
   );
 }
 
-function QueueScreen({ initial, onReset, theme, onToggleTheme }) {
+function QueueScreen({ initial: rawInitial, onReset, theme, onToggleTheme }) {
+  const [initial] = useState(() => ({ ...rawInitial, ...fillCourt(rawInitial) }));
   const [teamA, setTeamA] = useState(initial.teamA);
   const [teamB, setTeamB] = useState(initial.teamB);
   const [rest, setRest] = useState(initial.rest);
@@ -691,12 +712,24 @@ function QueueScreen({ initial, onReset, theme, onToggleTheme }) {
     localStorage.setItem("basketball_queue_v1", JSON.stringify(stateToSave));
   }, [teamA, teamB, rest, queue, log, history]);
 
+  // ใส่สถานะใหม่ทั้งชุด: เติมช่องว่างบนคอร์ทก่อนเสมอ แล้ว sync ตัวนับชนะ
+  const applyCourt = (next) => {
+    const filled = fillCourt(next);
+    filled.joined.forEach(name => pushLog(`${name} ลงสนามแทนช่องว่าง`));
+    winsRef.current = { A: filled.teamA.wins, B: filled.teamB.wins };
+    setTeamA(filled.teamA);
+    setTeamB(filled.teamB);
+    setRest(filled.rest);
+    setQueue(filled.queue);
+  };
+
   const handleWin = (winner) => {
+    // แข่งกับช่องว่างไม่ได้ ไม่มีใครชนะ
+    if (isEmptySlot(teamA) || isEmptySlot(teamB)) return;
     saveSnapshot();
 
     // อ่านจาก ref แทน stateเพื่อให้ได้ค่าล่าสุดเสมอ
     const newWins = winsRef.current[winner] + 1;
-    winsRef.current[winner] = newWins;
 
     const currentWinTeam = winner === "A" ? teamA : teamB;
     const currentLoseTeam = winner === "A" ? teamB : teamA;
@@ -706,49 +739,37 @@ function QueueScreen({ initial, onReset, theme, onToggleTheme }) {
     const q = [...queue, { name: currentLoseTeam.name, wins: 0 }];
 
     if (newWins >= 2) {
-      // reset wins ของทีมใหม่ที่จะลงมาแข่ง
-      winsRef.current = { A: 0, B: 0 };
       pushLog(`${updatedWinner.name} ชนะ 2 ตาติด → ออกพัก 1 ตา`);
 
       let courtA, courtB;
       if (rest) {
         pushLog(`${rest.name} พักครบแล้ว → กลับมาเล่น`);
         courtA = { name: rest.name, wins: 0 };
-        courtB = q.shift() ?? { name: "รอทีม...", wins: 0 };
+        courtB = q.shift() ?? emptySlot();
       } else {
-        courtA = q.shift() ?? { name: "รอทีม...", wins: 0 };
-        courtB = q.shift() ?? { name: "รอทีม...", wins: 0 };
+        courtA = q.shift() ?? emptySlot();
+        courtB = q.shift() ?? emptySlot();
       }
 
-      setTeamA(courtA);
-      setTeamB(courtB);
-      setRest({ name: updatedWinner.name, wins: 0 });
-      setQueue(q);
+      // ถ้ามีทีมไม่พอ ช่องว่างจะถูกเติมด้วยทีมที่เพิ่งไปพัก (ไม่มีใครให้แข่งด้วยก็ต้องกลับมาเล่น)
+      applyCourt({ teamA: courtA, teamB: courtB, rest: { name: updatedWinner.name, wins: 0 }, queue: q });
 
     } else {
       pushLog(`${updatedWinner.name} ชนะ ${newWins} ตา → เล่นต่อ`);
 
-      // reset wins ของฝั่งที่แพ้
-      winsRef.current[winner === "A" ? "B" : "A"] = 0;
-
       let next;
+      let nextRest = rest;
       if (rest) {
         pushLog(`${rest.name} กลับมาแข่ง`);
         next = { ...rest, wins: 0 };
-        setRest(null);
+        nextRest = null;
       } else {
-        next = q.shift() ?? { name: "รอทีม...", wins: 0 };
+        next = q.shift() ?? emptySlot();
       }
 
-      if (winner === "A") {
-        setTeamA({ ...updatedWinner });
-        setTeamB(next);
-      } else {
-        setTeamB({ ...updatedWinner });
-        setTeamA(next);
-      }
-
-      setQueue(q);
+      applyCourt(winner === "A"
+        ? { teamA: { ...updatedWinner }, teamB: next, rest: nextRest, queue: q }
+        : { teamA: next, teamB: { ...updatedWinner }, rest: nextRest, queue: q });
     }
 
     setEditing(null);
@@ -758,8 +779,9 @@ function QueueScreen({ initial, onReset, theme, onToggleTheme }) {
     if (!newTeam.trim()) return;
     saveSnapshot();
     const n = newTeam.trim();
-    setQueue(prev => [...prev, { name: n, wins: 0 }]);
-    pushLog(`เพิ่ม ${n} เข้าคิว`);
+    // ถ้าบนคอร์ทมีช่องว่าง ทีมใหม่ลงสนามได้เลย ไม่ต้องรอคิว
+    if (!isEmptySlot(teamA) && !isEmptySlot(teamB)) pushLog(`เพิ่ม ${n} เข้าคิว`);
+    applyCourt({ teamA, teamB, rest, queue: [...queue, { name: n, wins: 0 }] });
     setNewTeam("");
   };
 
@@ -773,35 +795,18 @@ function QueueScreen({ initial, onReset, theme, onToggleTheme }) {
 
   // ทีมบนคอร์ทอยากเลิกเล่นกลางคัน
   const handleLeave = (leavingSide) => {
-    saveSnapshot();
     const leavingTeam = leavingSide === "A" ? teamA : teamB;
+    if (isEmptySlot(leavingTeam)) return;
+    saveSnapshot();
     const stayingTeam = leavingSide === "A" ? teamB : teamA;
-    const stayingSide = leavingSide === "A" ? "B" : "A";
 
     pushLog(`${leavingTeam.name} เลิกเล่น → ออกจากคอร์ท`);
 
-    // ทีมที่เหลือ reset wins เพราะเป็นเกมใหม่
-    const stayingUpdated = { ...stayingTeam, wins: 0 };
-    winsRef.current = { A: 0, B: 0 };
-
-    let next;
-    const q = [...queue];
-    if (rest) {
-      pushLog(`${rest.name} พักครบแล้ว → กลับมาเล่น`);
-      next = { ...rest, wins: 0 };
-      setRest(null);
-    } else {
-      next = q.shift() ?? { name: "รอทีม...", wins: 0 };
-    }
-
-    if (stayingSide === "A") {
-      setTeamA(stayingUpdated);
-      setTeamB(next);
-    } else {
-      setTeamA(next);
-      setTeamB(stayingUpdated);
-    }
-    setQueue(q);
+    // ทีมที่เหลือ reset wins เพราะเป็นเกมใหม่ แล้วเติมที่ว่าง (ทีมพักก่อน แล้วค่อยหัวคิว)
+    const stayingUpdated = isEmptySlot(stayingTeam) ? stayingTeam : { ...stayingTeam, wins: 0 };
+    applyCourt(leavingSide === "A"
+      ? { teamA: emptySlot(), teamB: stayingUpdated, rest, queue }
+      : { teamA: stayingUpdated, teamB: emptySlot(), rest, queue });
     setEditing(null);
   };
 
@@ -882,17 +887,21 @@ function QueueScreen({ initial, onReset, theme, onToggleTheme }) {
                       <>
                         <div className="score-team__name">
                           <h3>{team.name}</h3>
-                          <TextButton label={`แก้ชื่อ ${team.name}`} onClick={() => setEditing(side)}>แก้</TextButton>
+                          {!isEmptySlot(team) && <TextButton label={`แก้ชื่อ ${team.name}`} onClick={() => setEditing(side)}>แก้</TextButton>}
                         </div>
                         <div className="team-score">
                           <span>{team.wins}</span>
                           <span>ชนะ</span>
                         </div>
                         <WinDots wins={team.wins} />
-                        <div className="score-team__actions">
-                          <button type="button" className="button button--primary" aria-label={`บันทึกชัยชนะ ${team.name}`} onClick={() => handleWin(side)}>ชนะ</button>
-                          <button type="button" className="button button--secondary match-actions__secondary" aria-label={`เลิกเล่น ${team.name}`} onClick={() => handleLeave(side)}>เลิกเล่น</button>
-                        </div>
+                        {isEmptySlot(team) ? (
+                          <p className="empty-copy">เพิ่มทีมในคิวด้านล่าง แล้วจะลงสนามทันที</p>
+                        ) : (
+                          <div className="score-team__actions">
+                            <button type="button" className="button button--primary" aria-label={`บันทึกชัยชนะ ${team.name}`} onClick={() => handleWin(side)} disabled={isEmptySlot(teamA) || isEmptySlot(teamB)}>ชนะ</button>
+                            <button type="button" className="button button--secondary match-actions__secondary" aria-label={`เลิกเล่น ${team.name}`} onClick={() => handleLeave(side)}>เลิกเล่น</button>
+                          </div>
+                        )}
                       </>
                     )}
                   </article>
