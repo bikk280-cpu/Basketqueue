@@ -2,6 +2,6 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
 export default defineConfig({
-  base: '/Basketqueue/',
+  base: process.env.VERCEL ? '/' : '/Basketqueue/',
   plugins: [react()],
 });
