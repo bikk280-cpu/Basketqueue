@@ -693,7 +693,7 @@ button:disabled {
   min-height: 3.5rem;
   border-bottom: var(--rule-hairline) solid var(--color-rule);
   padding-block: var(--space-2xs);
-  animation: queue-slide-in var(--dur-short) var(--ease-out) both;
+  animation: queue-slide-in var(--dur-short) var(--ease-out) backwards;
   transition: transform var(--dur-short) var(--ease-out), opacity var(--dur-micro) var(--ease-out);
 }
 
@@ -704,7 +704,7 @@ button:disabled {
 }
 
 .queue-item.dragging {
-  transform: scale(1.1);
+  transform: scale(1.03);
   box-shadow: 0 16px 32px color-mix(in oklch, var(--color-ink) 20%, transparent);
 }
 
@@ -1315,12 +1315,12 @@ button:disabled {
 .queue-item.dragging {
   position: relative;
   z-index: 3;
-  transform: scale(1.1);
+  transform: scale(1.03);
   transform-origin: center;
   border-radius: var(--radius-control);
   background: var(--color-paper);
   box-shadow: 0 16px 32px color-mix(in oklch, var(--color-ink) 20%, transparent);
-  transition: transform 300ms var(--ease-out), background-color 160ms var(--ease-out), box-shadow 300ms var(--ease-out);
+  transition: transform 180ms var(--ease-out), background-color 160ms var(--ease-out), box-shadow 180ms var(--ease-out);
 }
 
 .queue-position {

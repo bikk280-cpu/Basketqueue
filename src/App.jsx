@@ -51,6 +51,8 @@ function Avatar({ name, size = 36 }) {
   );
 }
 
+const DRAG_SCALE = 1.03; // ขยายการ์ดตอนลาก (ต้องไม่ล้นขอบจอมือถือ)
+
 function GripIcon() {
   return (
     <svg className="grip-icon" viewBox="0 0 16 20" aria-hidden="true">
@@ -334,8 +336,6 @@ function QueueScreen({ initial: rawInitial, onReset, theme, onToggleTheme }) {
   const touchPointerOffsetYRef = useRef(0);
   const lastTouchYRef = useRef(0);
   const touchLayoutOriginYRef = useRef(0);
-  const touchTranslateYRef = useRef(0);
-  const touchItemHeightRef = useRef(0);
   const touchStartPointRef = useRef(null);
   const touchHoldTimerRef = useRef(null);
   const touchDragActiveRef = useRef(false);
@@ -385,6 +385,7 @@ function QueueScreen({ initial: rawInitial, onReset, theme, onToggleTheme }) {
   const resetTouchDragStyle = () => {
     const node = touchDragNodeRef.current;
     if (node) {
+      node.style.translate = "";
       node.style.transform = "";
       node.style.position = "";
       node.style.zIndex = "";
@@ -394,9 +395,47 @@ function QueueScreen({ initial: rawInitial, onReset, theme, onToggleTheme }) {
       node.style.willChange = "";
     }
     touchDragNodeRef.current = null;
-    touchTranslateYRef.current = 0;
-    touchItemHeightRef.current = 0;
     touchLayoutOriginYRef.current = 0;
+  };
+
+  // ให้การ์ดอยู่ใต้นิ้ว: ใช้ translate แยกจาก transform เพื่อให้ตามนิ้วทันที ส่วนการขยายการ์ดยังค่อย ๆ เล่นได้
+  const placeUnderFinger = (node, touchY) => {
+    const naturalTop = touchLayoutOriginYRef.current + node.offsetTop;
+    node.style.translate = `0 ${touchY - touchPointerOffsetYRef.current - naturalTop}px`;
+  };
+
+  // เลื่อนการ์ดจากจุดที่ปล่อยเข้าที่ครั้งเดียว
+  const settleDraggedNode = (node) => {
+    const computed = window.getComputedStyle(node);
+    const from = {
+      translate: computed.translate,
+      transform: computed.transform,
+      boxShadow: computed.boxShadow,
+      backgroundColor: computed.backgroundColor,
+      borderRadius: computed.borderRadius,
+    };
+    const clearStyle = () => {
+      ["position", "zIndex", "willChange", "transition"].forEach(name => { node.style[name] = ""; });
+    };
+    // ล้างค่าตำแหน่งก่อนเริ่มเลื่อน และปิด transition ไว้ ไม่ให้ CSS เล่นซ้ำตอนจบ
+    node.style.transition = "none";
+    node.style.translate = "";
+    node.style.transform = "";
+    node.style.filter = "";
+    node.style.boxShadow = "";
+    if (prefersReducedMotionRef.current || typeof node.animate !== "function") {
+      clearStyle();
+      return;
+    }
+    node.style.position = "relative";
+    node.style.zIndex = "3";
+    const animation = node.animate([
+      from,
+      // คงพื้นหลังไว้ระหว่างทับแถวอื่น แล้วค่อยกลืนกับแถวตอนใกล้ถึงที่
+      { offset: 0.9, backgroundColor: from.backgroundColor, borderRadius: from.borderRadius },
+      { translate: "0px 0px", transform: "none", boxShadow: "0 0 0 transparent" },
+    ], { duration: 260, easing: "cubic-bezier(0.22, 1, 0.36, 1)" });
+    animation.finished.catch(() => {}).finally(clearStyle);
   };
 
   const handleDragEnd = () => {
@@ -410,32 +449,12 @@ function QueueScreen({ initial: rawInitial, onReset, theme, onToggleTheme }) {
 
     const touchNode = touchDragNodeRef.current;
     const desktopNode = desktopDragNodeRef.current;
-    const reduceMotion = prefersReducedMotionRef.current;
-    const settleNode = (node, clearNode) => {
-      if (!node || reduceMotion || typeof node.animate !== "function") {
-        clearNode();
-        return;
-      }
-      const computed = window.getComputedStyle(node);
-      const animation = node.animate([
-        { transform: node.style.transform || computed.transform, filter: computed.filter, boxShadow: computed.boxShadow },
-        { transform: "translate3d(0, 0, 0) scale(1)", filter: "none", boxShadow: "0 0 0 transparent" },
-      ], { duration: 300, easing: "cubic-bezier(0.16, 1, 0.3, 1)" });
-      animation.finished.catch(() => {}).finally(clearNode);
-    };
-
-    if (touchNode) settleNode(touchNode, resetTouchDragStyle);
-    else resetTouchDragStyle();
-    if (desktopDragNodeRef.current) {
-      const node = desktopDragNodeRef.current;
-      settleNode(node, () => {
-        node.style.transform = "";
-        node.style.filter = "";
-        node.style.boxShadow = "";
-        node.style.transition = "";
-      });
-      desktopDragNodeRef.current = null;
-    }
+    // ปล่อย ref ทันที เพื่อให้จับการ์ดใบต่อไปได้ระหว่างที่ใบนี้ยังเลื่อนเข้าที่
+    touchDragNodeRef.current = null;
+    desktopDragNodeRef.current = null;
+    resetTouchDragStyle();
+    if (touchNode) settleDraggedNode(touchNode);
+    if (desktopNode && desktopNode !== touchNode) settleDraggedNode(desktopNode);
     dragItemIndex.current = null;
     dragOriginIndexRef.current = null;
     dragHistorySavedRef.current = false;
@@ -462,8 +481,6 @@ function QueueScreen({ initial: rawInitial, onReset, theme, onToggleTheme }) {
       const dragRect = touchDragNodeRef.current.getBoundingClientRect();
       touchPointerOffsetYRef.current = startPoint.y - dragRect.top;
       lastTouchYRef.current = startPoint.y;
-      touchTranslateYRef.current = 0;
-      touchItemHeightRef.current = dragRect.height;
       touchLayoutOriginYRef.current = dragRect.top - touchDragNodeRef.current.offsetTop;
       touchDragActiveRef.current = true;
       const reduceMotion = prefersReducedMotionRef.current;
@@ -471,9 +488,9 @@ function QueueScreen({ initial: rawInitial, onReset, theme, onToggleTheme }) {
       if (dragNode) {
         dragNode.style.position = "relative";
         dragNode.style.zIndex = "3";
-        dragNode.style.willChange = "transform, box-shadow";
-        dragNode.style.transition = "transform 300ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 300ms ease-out";
-        dragNode.style.transform = `scale(${reduceMotion ? 1 : 1.1})`;
+        dragNode.style.willChange = "translate, transform";
+        dragNode.style.transition = "transform 180ms ease-out, box-shadow 180ms ease-out";
+        dragNode.style.transform = `scale(${reduceMotion ? 1 : DRAG_SCALE})`;
         dragNode.style.boxShadow = reduceMotion
           ? "none"
           : "0 16px 32px color-mix(in oklch, var(--color-ink) 20%, transparent)";
@@ -539,15 +556,8 @@ function QueueScreen({ initial: rawInitial, onReset, theme, onToggleTheme }) {
       e.preventDefault(); // ทำงานได้เพราะ passive:false
       const draggedNode = touchDragNodeRef.current;
       if (draggedNode) {
-        const draggedRect = draggedNode.getBoundingClientRect();
-        const naturalTop = draggedRect.top - touchTranslateYRef.current + touchItemHeightRef.current * 0.05;
         const draggedTop = touch.clientY - touchPointerOffsetYRef.current;
-        const deltaY = draggedTop - naturalTop;
-        touchTranslateYRef.current = deltaY;
-        const scale = prefersReducedMotionRef.current ? 1 : 1.1;
-        // Let the card follow the finger directly after its initial lift.
-        draggedNode.style.transition = "box-shadow 140ms ease-out";
-        draggedNode.style.transform = `translate3d(0, ${deltaY}px, 0) scale(${scale})`;
+        placeUnderFinger(draggedNode, touch.clientY);
 
         const currentIndex = dragItemIndex.current;
         const items = Array.from(el.querySelectorAll('[data-queue-item]'));
@@ -568,14 +578,7 @@ function QueueScreen({ initial: rawInitial, onReset, theme, onToggleTheme }) {
 
   useLayoutEffect(() => {
     if (touchDragActiveRef.current && touchDragNodeRef.current && queueListRef.current) {
-      const draggedNode = touchDragNodeRef.current;
-      const draggedRect = draggedNode.getBoundingClientRect();
-      const naturalTop = draggedRect.top - touchTranslateYRef.current + touchItemHeightRef.current * 0.05;
-      const draggedTop = lastTouchYRef.current - touchPointerOffsetYRef.current;
-      const deltaY = draggedTop - naturalTop;
-      touchTranslateYRef.current = deltaY;
-      const scale = prefersReducedMotionRef.current ? 1 : 1.1;
-      draggedNode.style.transform = `translate3d(0, ${deltaY}px, 0) scale(${scale})`;
+      placeUnderFinger(touchDragNodeRef.current, lastTouchYRef.current);
     }
 
     const pendingMove = pendingMoveRef.current;
@@ -971,7 +974,7 @@ function QueueScreen({ initial: rawInitial, onReset, theme, onToggleTheme }) {
                 event.dataTransfer.effectAllowed = "move";
                 desktopDragNodeRef.current = node;
                 if (!prefersReducedMotionRef.current) {
-                  node.style.transform = "scale(1.1)";
+                  node.style.transform = `scale(${DRAG_SCALE})`;
                   node.style.boxShadow = "0 16px 32px color-mix(in oklch, var(--color-ink) 20%, transparent)";
                   node.style.transition = "transform 300ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 300ms ease-out";
                 }
@@ -1002,6 +1005,10 @@ function QueueScreen({ initial: rawInitial, onReset, theme, onToggleTheme }) {
                 }
               }}
               onDragEnd={handleDragEnd}
+              onAnimationEnd={event => {
+                // เฟดเข้าแค่ครั้งแรก ไม่งั้นจะเล่นซ้ำทุกครั้งที่แถวถูกสลับตำแหน่ง
+                if (event.target === event.currentTarget) event.currentTarget.style.animation = "none";
+              }}
               className={[
                 "queue-item",
                 index === 0 ? "queue-item--next" : "",
