@@ -451,6 +451,8 @@ function QueueScreen({ initial: rawInitial, onReset, theme, onToggleTheme }) {
     touchStartPointRef.current = { x: touch.clientX, y: touch.clientY };
     touchDragActiveRef.current = false;
     touchDragNodeRef.current = event.currentTarget.closest("[data-queue-item]");
+    // ปิดการลากของเบราว์เซอร์ระหว่างแตะ ไม่งั้นกดค้างนานแล้วจะโดน touchcancel แย่งนิ้วไป
+    if (touchDragNodeRef.current) touchDragNodeRef.current.draggable = false;
     touchHoldTimerRef.current = window.setTimeout(() => {
       const startPoint = touchStartPointRef.current;
       if (!startPoint || !touchDragNodeRef.current) return;
@@ -480,7 +482,13 @@ function QueueScreen({ initial: rawInitial, onReset, theme, onToggleTheme }) {
     }, 350);
   };
 
-  const handleTouchEnd = () => {
+  const restoreNativeDrag = (event) => {
+    const node = event.currentTarget.closest("[data-queue-item]");
+    if (node) node.draggable = true;
+  };
+
+  const handleTouchEnd = (event) => {
+    restoreNativeDrag(event);
     window.clearTimeout(touchHoldTimerRef.current);
     touchHoldTimerRef.current = null;
     touchStartPointRef.current = null;
@@ -495,7 +503,8 @@ function QueueScreen({ initial: rawInitial, onReset, theme, onToggleTheme }) {
     touchDragActiveRef.current = false;
   };
 
-  const handleTouchCancel = () => {
+  const handleTouchCancel = (event) => {
+    restoreNativeDrag(event);
     window.clearTimeout(touchHoldTimerRef.current);
     touchHoldTimerRef.current = null;
     touchStartPointRef.current = null;
@@ -1007,6 +1016,7 @@ function QueueScreen({ initial: rawInitial, onReset, theme, onToggleTheme }) {
                 onTouchStart={event => handleTouchStart(event, index)}
                 onTouchEnd={handleTouchEnd}
                 onTouchCancel={handleTouchCancel}
+                onContextMenu={event => { if (touchStartPointRef.current) event.preventDefault(); }}
                 onKeyDown={event => {
                   if (!event.altKey) return;
                   if (event.key === "ArrowUp" && index > 0) {

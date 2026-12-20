@@ -717,6 +717,8 @@ button:disabled {
   color: var(--color-muted);
   cursor: grab;
   touch-action: auto;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
   user-select: none;
 }
 
